@@ -1,7 +1,6 @@
 #ifndef __LUOS_BUFFY__
 #define __LUOS_BUFFY__
 
-#include <stddef.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdarg.h>

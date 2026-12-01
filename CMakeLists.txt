@@ -18,6 +18,7 @@ include_directories(
 add_subdirectory(src/pico-vfs)
 add_subdirectory(src/i2ckbd)
 add_subdirectory(src/buffy)
+add_subdirectory(src/extram)
 # add_subdirectory(src/lcdspi)
 # add_subdirectory(src/splitter)
 # add_subdirectory(src/GSM)
@@ -51,14 +52,8 @@ target_link_libraries(${PROJECT_NAME}
 	pico_multicore
 
 	i2ckbd
-	# lcdspi
 	buffy
-	# splitter
-	# GSM
-
-	# blockdevice_sd
-	# filesystem_fat
-	# filesystem_vfs
+	extram
 )
 # pico_set_binary_type(${PROJECT_NAME} copy_to_ram)
 

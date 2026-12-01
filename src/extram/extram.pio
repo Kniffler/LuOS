@@ -1,0 +1,85 @@
+/* This file contains a simple conjunction of tx and rx programs for the flash chip placed on the PicoCalc.
+ * Details regarding the ship and its communication specification for QSPI can be found under the following URL:
+ * https://cdn-shop.adafruit.com/product-files/4677/4677_esp-psram64_esp-psram64h_datasheet_en.pdf
+ */
+
+.program extram_read_quad
+.side_set 2 // The clock is on sideset 0, CS on 1
+
+.wrap_target
+
+.wrap
+
+
+% c-sdk {
+#include <hardware/gpio.h>
+#include <hardware/pio.h>
+#include <stdint.h>
+
+static inline void extram_rtx_init(PIO pio, uint sm, uint offset, float freq, uint safafbv, uint clockPin)
+{
+	pio_sm_config config = extram_tx_program_get_default_config(offset);
+
+	sm_config_set_out_pins(&config, ramTX, 1);
+	sm_config_set_sideset_pins(&config, clockPin);
+
+	pio_gpio_init(pio, ramTX);
+	pio_gpio_init(pio, clockPin);
+
+	sm_config_set_out_shift(&config, true, true, 8); // LSB first, autopull every byte
+	sm_config_set_fifo_join(&config, PIO_FIFO_JOIN_TX);
+
+	pio_sm_set_consecutive_pindirs(pio, sm, ramTX, 1, true);
+	pio_sm_set_consecutive_pindirs(pio, sm, clockPin, 1, true);
+
+	pio_sm_set_clkdiv(&config, 150000000/(freq*2));
+	pio_sm_init(pio, sm, offset, &config);
+	pio_sm_set_enabled(pio, sm, true);
+}
+static inline void extram_tx_send_byte(PIO pio, uint sm, uint8_t byte) { pio_sm_put_blocking(pio, sm, byte); }
+static inline void extram_tx_wait_8_cycles(PIO pio, uint sm) { pio_sm_put_blocking(pio, sm, 0); }
+%}
+
+
+
+
+
+
+
+
+
+.program extram_tx
+.side_set 2 // The clock is on sideset 0, CS on 1
+
+.wrap_target
+.wrap
+
+
+% c-sdk {
+#include <hardware/gpio.h>
+#include <hardware/pio.h>
+#include <stdint.h>
+
+static inline void extram_tx_init(PIO pio, uint sm, uint offset, float freq, uint safafbv, uint clockPin)
+{
+	pio_sm_config config = extram_tx_program_get_default_config(offset);
+
+	sm_config_set_out_pins(&config, ramTX, 1);
+	sm_config_set_sideset_pins(&config, clockPin);
+
+	pio_gpio_init(pio, ramTX);
+	pio_gpio_init(pio, clockPin);
+
+	sm_config_set_out_shift(&config, true, true, 8); // LSB first, autopull every byte
+	sm_config_set_fifo_join(&config, PIO_FIFO_JOIN_TX);
+
+	pio_sm_set_consecutive_pindirs(pio, sm, ramTX, 1, true);
+	pio_sm_set_consecutive_pindirs(pio, sm, clockPin, 1, true);
+
+	pio_sm_set_clkdiv(&config, 150000000/(freq*2));
+	pio_sm_init(pio, sm, offset, &config);
+	pio_sm_set_enabled(pio, sm, true);
+}
+static inline void extram_tx_send_byte(PIO pio, uint sm, uint8_t byte) { pio_sm_put_blocking(pio, sm, byte); }
+static inline void extram_tx_wait_8_cycles(PIO pio, uint sm) { pio_sm_put_blocking(pio, sm, 0); }
+%}
