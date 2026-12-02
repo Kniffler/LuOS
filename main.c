@@ -72,6 +72,7 @@ int main()
 
 	DEBUG_PRINT("Allowing for %d horizontal glyphs and %d vertical ones\n", grid.glyph_count_horizontal, grid.glyph_count_vertical);
 	// suite_ui_index(lcd_buffer, &grid, 1, 1);
+	suite_Memory();
 	suite_TestGrid(&grid, 1, 1);
 	for(;;) { tight_loop_contents(); }
 }

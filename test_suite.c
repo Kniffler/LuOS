@@ -1,6 +1,8 @@
 #include "test_suite.h"
 #include "buffy.h"
 #include "i2ckbd.h"
+#include "src/extram/extram.h"
+#include "src/include/debug.h"
 #include "ui.h"
 
 extern void suite_TestGrid(MBNA AGrid_t *grid, size_t x_step, size_t y_step)
@@ -69,7 +71,26 @@ extern void suite_TestGrid(MBNA AGrid_t *grid, size_t x_step, size_t y_step)
 }
 
 
-extern void suite_Terminal(MBNA AGrid_t *grid)
+extern void suite_Memory()
 {
+	extram_initAll();
+	DEBUG_PRINT("Finished init for memory, starting SPI test...\n");
+	static unsigned char str[] =  "sphinx of black quartz judge my vow SPHINX OF BLACK QUARTZ JUDGE MY VOW 012345789 !\" #$%&/()=?'@§{[]}+*-_.:,;~^<> \017sphinx of black quartz judge my vow SPHINX OF BLACK QUARTZ JUDGE MY VOW 012345789 !\" #$%&/()=?'@§{[]}+*-_.:,;~^<>\016\0";
 
+
+	char *str_recovered = calloc(strlen(str), sizeof(unsigned char));
+
+
+	extram_writeSPIBuffer(0, (uint8_t*)str, strlen(str));
+	extram_readSPIBuffer((uint8_t*)str_recovered, 0, strlen(str));
+	DEBUG_PRINT("Original message:\n\n::\n%s\n::\n\nRecovered string from spi ram:\n\n::\n%s\n::\n\n", str, str_recovered);
+
+	extram_enterQuadMode();
+	extram_writeQSPIBuffer(0, (uint8_t*)str, strlen(str));
+	extram_readQSPIBuffer((uint8_t*)str_recovered, 0, strlen(str));
+	extram_exitQuadMode();
+
+	DEBUG_PRINT("Original message:\n\n::\n%s\n::\n\nRecovered string from qspi ram:\n\n::\n%s\n::\n\n", str, str_recovered);
+
+	free(str_recovered);
 }

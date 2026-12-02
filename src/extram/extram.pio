@@ -1,43 +1,148 @@
 /* This file contains a simple conjunction of tx and rx programs for the flash chip placed on the PicoCalc.
  * Details regarding the ship and its communication specification for QSPI can be found under the following URL:
  * https://cdn-shop.adafruit.com/product-files/4677/4677_esp-psram64_esp-psram64h_datasheet_en.pdf
+ *
+ * The PSRAM chip samples and establishes the input/output on the rising edge of the clock
+ * and has timing restrictions on the read commands.
  */
 
-.program extram_read_quad
-.side_set 2 // The clock is on sideset 0, CS on 1
+.program extram_qtc // Quad spi TransCeiver - qtc
+.side_set 2 // The CS is on sideset 0, clock on 1
 
 .wrap_target
+send_cmd:
+	set pindirs, 0xF	side 0
 
+	out pins 4			side 1	// CLK low default, CS high default
+	nop					side 0	// CS low
+	nop					side 2	// CLK high
+	out pins 4			side 0	// CLK low
+	// out x 24			side 2
+	mov x, osr			side 2	// CLK high
+	jmp !x send_cmd	side 0	// If x is zero, send another command.
+
+send_address:
+	set y 6				side 0	// For 24 bits, 24/4 = 6
+addr_loop:
+	out pins 4			side 0	// CLK low
+	jmp y-- addr_loop	side 2	// CLK high
+
+trans_decide:
+	mov y, osr			side 0	// Remaining byte after address
+	jmp !y receive_data	side 0	// y=0: receive data, y!=0: send data
+
+// The reason for duplicate sending/receiving here is
+// that the x value is 24 bits (aligning with the address space)
+// so we send/receive one byte for each increment.
+send_data:
+// send_loop:
+	out pins 4			side 0	// CLK low
+	nop					side 2	// CLK high
+	out pins 4			side 0	// CLK low
+	jmp x-- send_data	side 2	// CLK high
+	// out null 32				side 0	// Clear residual data
+	jmp send_cmd		side 1	// CLK low, CS high
+
+
+receive_data:
+	set pindirs, 0		side 0	// Change directions to inputs
+	set y 6				side 0	// 6 cycles to waste
+waste_loop:
+	nop					side 2
+	jmp y-- waste_loop	side 0
+
+get_loop:
+	in pins 4			side 2	// CLK high
+	nop					side 0	// CLK low
+	in pins 4			side 2	// CLK high
+	jmp x-- get_loop	side 0	// CLK low
 .wrap
 
 
 % c-sdk {
+#include "src/include/debug.h"
+#include "extram_cmds.h"
 #include <hardware/gpio.h>
 #include <hardware/pio.h>
 #include <stdint.h>
 
-static inline void extram_rtx_init(PIO pio, uint sm, uint offset, float freq, uint safafbv, uint clockPin)
+static inline void extram_qtc_init(PIO pio, uint sm, uint offset, float freq, uint pinIO, uint pinCSandCLK)
 {
-	pio_sm_config config = extram_tx_program_get_default_config(offset);
+	pio_sm_config config = extram_qtc_program_get_default_config(offset);
 
-	sm_config_set_out_pins(&config, ramTX, 1);
-	sm_config_set_sideset_pins(&config, clockPin);
+	sm_config_set_set_pins(&config, pinIO, 4);
+	sm_config_set_out_pins(&config, pinIO, 4);
+	sm_config_set_in_pin_base(&config, pinIO);
+	sm_config_set_in_pin_count(&config, 4);
+	sm_config_set_sideset_pin_base(&config, pinCSandCLK);
 
-	pio_gpio_init(pio, ramTX);
-	pio_gpio_init(pio, clockPin);
+	for(int i = 0; i < 4; i++) { pio_gpio_init(pio, pinIO+i); }
+	pio_gpio_init(pio, pinCSandCLK);
+	pio_gpio_init(pio, pinCSandCLK+1);
 
-	sm_config_set_out_shift(&config, true, true, 8); // LSB first, autopull every byte
-	sm_config_set_fifo_join(&config, PIO_FIFO_JOIN_TX);
+	sm_config_set_out_shift(&config, true, true, 32); // LSB first, autopull every word
+	sm_config_set_in_shift(&config, false, true, 8); // LSB first, autopull every byte
 
-	pio_sm_set_consecutive_pindirs(pio, sm, ramTX, 1, true);
-	pio_sm_set_consecutive_pindirs(pio, sm, clockPin, 1, true);
+	// pio_sm_set_consecutive_pindirs(pio, sm, pinIO, 4, true);
+	pio_sm_set_consecutive_pindirs(pio, sm, pinCSandCLK, 2, true);
 
-	pio_sm_set_clkdiv(&config, 150000000/(freq*2));
+	sm_config_set_clkdiv(&config, 150000000/(freq*2));
 	pio_sm_init(pio, sm, offset, &config);
 	pio_sm_set_enabled(pio, sm, true);
 }
-static inline void extram_tx_send_byte(PIO pio, uint sm, uint8_t byte) { pio_sm_put_blocking(pio, sm, byte); }
-static inline void extram_tx_wait_8_cycles(PIO pio, uint sm) { pio_sm_put_blocking(pio, sm, 0); }
+static inline uint8_t inv8(uint8_t in)
+{
+	return ( (in&0xF) << 4 ) | ( (in&0xF0) >> 4 );
+}
+static inline uint32_t inv24(uint32_t in)
+{
+	return ( (uint32_t)(inv8((in>>16)&0xFF)<<16) ) | ( (uint32_t)(inv8((in>>8)&0xFF)<<8) ) | ( (uint32_t)inv8(in&0xFF) );
+}
+
+static inline void extram_qtc_cmd(PIO pio, uint sm, uint8_t command)
+{
+	uint32_t cmd = command;
+	pio_sm_put_blocking(pio, sm, cmd);
+}
+static inline void extram_qtc_write_data(PIO pio, uint sm, uint32_t address, uint8_t *source, uint32_t length)
+{
+	address &= (1<<24)-1;
+	address = inv24(address);
+
+	length = MIN((1<<24)-1, length);
+	uint overflow = length%4;
+
+	// Length is in bytes, each word is 4 byes, so:
+	pio_sm_put_blocking(pio, sm, (uint32_t) ( inv8(RAM_WRITE)|(length<<8) ));
+	pio_sm_put_blocking(pio, sm, address | (0xFF<<24)); // Address plus non-zero value so we send data
+	uint32_t i;
+	for(i = 0; i < (length-overflow); i += 4)
+	{
+		// DEBUG_PRINT("W: %d %d %d %d\n", i, i+1, i+2, i+3);
+		pio_sm_put_blocking(pio, sm, inv8(source[i]) | (inv8(source[i+1])<<8) | (inv8(source[i+2])<<16) | (inv8(source[i+3])<<24));
+	}
+	uint32_t final = 0;
+	// DEBUG_PRINT("Overflow: %d\n", overflow);
+
+	for(uint32_t k = 0; k < overflow; k++) { final |= inv8(source[i++]) << (8*k); }
+	pio_sm_put_blocking(pio, sm, final);
+}
+
+static inline void extram_qtc_read_data(PIO pio, uint sm, uint32_t address, uint8_t *dest, uint32_t length)
+{
+	address &= (1<<24)-1;
+	address = inv24(address);
+
+	length = MIN((1<<24)-1, length);
+
+	pio_sm_put_blocking(pio, sm, (uint32_t) ( inv8(RAM_QUAD_FAST_READ)|length<<8 ) );
+	pio_sm_put_blocking(pio, sm, address); // Address plus zero so we receive data
+	for(uint32_t i = 0; i < length; i++)
+	{
+		// DEBUG_PRINT("Is this stalling 2?\n");
+		dest[i] = pio_sm_get_blocking(pio, sm)&0xFF;
+	}
+}
 %}
 
 
@@ -46,40 +151,129 @@ static inline void extram_tx_wait_8_cycles(PIO pio, uint sm) { pio_sm_put_blocki
 
 
 
-
-
-.program extram_tx
-.side_set 2 // The clock is on sideset 0, CS on 1
+.program extram_stc // Spi TransCeiver - stc
+.side_set 2 // The CS is on sideset 0, clock on 1
 
 .wrap_target
+send_cmd:
+	set y 6				side 1	// y=6 because the first pass into the loop will sample the second.
+	out pins 1			side 1	// This instruction is outside the loop so we don't change the CS sideset
+	nop					side 2	// CLK high
+cmd_loop:
+	out pins 1			side 0	// CLK low
+	jmp y-- cmd_loop	side 2	// CLK high
+
+	// out x 24			side 2	// CLK high
+	mov x, osr			side 2	// CLK high
+
+	jmp !x send_cmd		side 0	// If x is zero, send another command.
+
+send_address:
+	set y 24			side 0	// For 24 bits, 24/1 = 24
+addr_loop:
+	out pins 1			side 0	// CLK low
+	jmp y-- addr_loop	side 2	// CLK high
+
+trans_decide:
+	mov y osr			side 0	// Remaining byte after address
+	jmp !y receive_data	side 0	// y=0: receive data, y!=0: send data
+
+
+send_data:
+	set y 8				side 0	// CLK low
+send_byte:
+	out pins 1			side 0	// CLK low
+	jmp y-- send_byte	side 2	// CLK high
+
+	jmp x-- send_data	side 0	// CLK low
+	// out null 32			side 0	// Clear residual data
+	jmp send_cmd		side 1	// CLK low, CS high
+
+
+receive_data:
+	set y 8				side 0	// 8 cycles to waste
+waste_loop:
+	nop					side 2
+	jmp y-- waste_loop	side 0
+
+get_loop:
+	set y 8				side 0	// CLK low
+get_byte:
+	in pins 1			side 2	// CLK high
+	jmp y-- get_byte	side 0	// CLK low
+
+	jmp x-- get_loop	side 0	// CLK low
 .wrap
 
 
 % c-sdk {
+#include "src/include/debug.h"
+#include "extram_cmds.h"
 #include <hardware/gpio.h>
 #include <hardware/pio.h>
 #include <stdint.h>
 
-static inline void extram_tx_init(PIO pio, uint sm, uint offset, float freq, uint safafbv, uint clockPin)
+static inline void extram_stc_init(PIO pio, uint sm, uint offset, float freq, uint pinSI, uint pinSO, uint pinCSandCLK)
 {
-	pio_sm_config config = extram_tx_program_get_default_config(offset);
+	pio_sm_config config = extram_stc_program_get_default_config(offset);
 
-	sm_config_set_out_pins(&config, ramTX, 1);
-	sm_config_set_sideset_pins(&config, clockPin);
+	sm_config_set_out_pins(&config, pinSI, 1);
+	sm_config_set_in_pin_base(&config, pinSO);
+	sm_config_set_in_pin_count(&config, 1);
 
-	pio_gpio_init(pio, ramTX);
-	pio_gpio_init(pio, clockPin);
+	sm_config_set_sideset_pin_base(&config, pinCSandCLK);
 
-	sm_config_set_out_shift(&config, true, true, 8); // LSB first, autopull every byte
-	sm_config_set_fifo_join(&config, PIO_FIFO_JOIN_TX);
+	pio_gpio_init(pio, pinSI);
+	pio_gpio_init(pio, pinSO);
+	pio_gpio_init(pio, pinCSandCLK);
+	pio_gpio_init(pio, pinCSandCLK+1);
 
-	pio_sm_set_consecutive_pindirs(pio, sm, ramTX, 1, true);
-	pio_sm_set_consecutive_pindirs(pio, sm, clockPin, 1, true);
+	sm_config_set_out_shift(&config, false, true, 32); // MSB first, autopull every word
+	sm_config_set_in_shift(&config, false, true, 8); // MSB first, autopull every byte
 
-	pio_sm_set_clkdiv(&config, 150000000/(freq*2));
+	pio_sm_set_consecutive_pindirs(pio, sm, pinSI, 1, true);
+	pio_sm_set_consecutive_pindirs(pio, sm, pinSO, 1, false);
+	pio_sm_set_consecutive_pindirs(pio, sm, pinCSandCLK, 2, true);
+
+	sm_config_set_clkdiv(&config, 150000000/(freq*2));
 	pio_sm_init(pio, sm, offset, &config);
 	pio_sm_set_enabled(pio, sm, true);
 }
-static inline void extram_tx_send_byte(PIO pio, uint sm, uint8_t byte) { pio_sm_put_blocking(pio, sm, byte); }
-static inline void extram_tx_wait_8_cycles(PIO pio, uint sm) { pio_sm_put_blocking(pio, sm, 0); }
+
+static inline void extram_stc_cmd(PIO pio, uint sm, uint8_t command)
+{
+	uint32_t cmd = command;
+	pio_sm_put_blocking(pio, sm, cmd);
+}
+static inline void extram_stc_write_data(PIO pio, uint sm, uint32_t address, uint8_t *source, uint32_t length)
+{
+	address &= (1<<24)-1;
+	length = MIN((1<<24)-1, length);
+	// Length is in bytes, each word is 4 byes, so:
+	uint overflow = length%4;
+	pio_sm_put_blocking(pio, sm, (uint32_t) ( (RAM_WRITE<<24)|length ));
+	pio_sm_put_blocking(pio, sm, (address<<8) | 0xFF); // Address plus non-zero value so we send data
+	uint32_t i;
+	for(i = 0; i < (length-overflow); i += 4)
+	{
+		pio_sm_put_blocking(pio, sm, (source[i]<<24) | (source[i+1]<<16) | (source[i+2]<<8) | source[i+3]);
+	}
+	uint32_t final = 0;
+	for(int k = overflow; k > 0; k--) { final |= source[i++] << ( 24 - (8*k) ); }
+	pio_sm_put_blocking(pio, sm, final);
+}
+
+static inline void extram_stc_read_data(PIO pio, uint sm, uint32_t address, uint8_t *dest, uint32_t length)
+{
+	address &= (1<<24)-1;
+	length = MIN((1<<24)-1, length);
+
+	pio_sm_put_blocking(pio, sm, (uint32_t) ( RAM_FAST_READ|(length<<8) ));
+	pio_sm_put_blocking(pio, sm, address); // Address plus zero so we receive data
+	for(uint32_t i = 0; i < length; i++)
+	{
+		DEBUG_PRINT("Is this stalling?\n");
+		dest[i] = pio_sm_get_blocking(pio, sm)&0xFF;
+	}
+}
 %}
