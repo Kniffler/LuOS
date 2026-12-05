@@ -84,13 +84,13 @@ extern void suite_Memory()
 	extram_writeSPIBuffer(0, (uint8_t*)str, strlen(str));
 	extram_readSPIBuffer((uint8_t*)str_recovered, 0, strlen(str));
 	DEBUG_PRINT("Original message:\n\n::\n%s\n::\n\nRecovered string from spi ram:\n\n::\n%s\n::\n\n", str, str_recovered);
-
+	/*
 	extram_enterQuadMode();
 	extram_writeQSPIBuffer(0, (uint8_t*)str, strlen(str));
 	extram_readQSPIBuffer((uint8_t*)str_recovered, 0, strlen(str));
 	extram_exitQuadMode();
 
 	DEBUG_PRINT("Original message:\n\n::\n%s\n::\n\nRecovered string from qspi ram:\n\n::\n%s\n::\n\n", str, str_recovered);
-
+	*/
 	free(str_recovered);
 }

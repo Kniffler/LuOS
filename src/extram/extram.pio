@@ -156,9 +156,8 @@ static inline void extram_qtc_read_data(PIO pio, uint sm, uint32_t address, uint
 
 .wrap_target
 send_cmd:
-	set y 6				side 1	// y=6 because the first pass into the loop will sample the second.
-	out pins 1			side 1	// This instruction is outside the loop so we don't change the CS sideset
-	nop					side 2	// CLK high
+	pull ifempty block	side 1	// y=6 because the first pass into the loop will sample the second.
+	set y 6				side 1
 cmd_loop:
 	out pins 1			side 0	// CLK low
 	jmp y-- cmd_loop	side 2	// CLK high
@@ -169,6 +168,7 @@ cmd_loop:
 	jmp !x send_cmd		side 0	// If x is zero, send another command.
 
 send_address:
+	pull ifempty block	side 0
 	set y 24			side 0	// For 24 bits, 24/1 = 24
 addr_loop:
 	out pins 1			side 0	// CLK low
@@ -197,6 +197,7 @@ waste_loop:
 	jmp y-- waste_loop	side 0
 
 get_loop:
+	push iffull block	side 0
 	set y 8				side 0	// CLK low
 get_byte:
 	in pins 1			side 2	// CLK high
@@ -228,8 +229,8 @@ static inline void extram_stc_init(PIO pio, uint sm, uint offset, float freq, ui
 	pio_gpio_init(pio, pinCSandCLK);
 	pio_gpio_init(pio, pinCSandCLK+1);
 
-	sm_config_set_out_shift(&config, false, true, 32); // MSB first, autopull every word
-	sm_config_set_in_shift(&config, false, true, 8); // MSB first, autopull every byte
+	sm_config_set_out_shift(&config, false, false, 32); // MSB first, autopull NADA - every word
+	sm_config_set_in_shift(&config, false, false, 8); // MSB first, autopush NADA - every byte
 
 	pio_sm_set_consecutive_pindirs(pio, sm, pinSI, 1, true);
 	pio_sm_set_consecutive_pindirs(pio, sm, pinSO, 1, false);
