@@ -11,6 +11,7 @@ extern void suite_TestGrid(MBNA AGrid_t *grid, size_t x_step, size_t y_step)
 	static unsigned char str2[] = " ";
 
 	static unsigned char command[512];
+	uint8_t sub = 32;
 
 	int x = 0, y = 0, c = -1;
 	bool grid_shift_mode = 0;
@@ -25,6 +26,9 @@ extern void suite_TestGrid(MBNA AGrid_t *grid, size_t x_step, size_t y_step)
 
 		if(c=='u') { lcd_ShowDisplayTop(); continue; }
 		if(c=='j') { lcd_ShowDisplayBot(); continue; }
+		if(c=='m') { suite_MemoryByte(sub); continue; }
+		if(c=='h') { sub--; suite_MemoryByte(sub); continue; }
+		if(c=='k') { sub++; suite_MemoryByte(sub); continue; }
 		if(c=='1') { lcd_Clear(MBNAP BLACK); }
 		if(c=='2') { lcd_Clear(MBNAP WHITE);}
 		if(c=='3') { lcd_Clear(MBNAP RED); }
@@ -70,10 +74,35 @@ extern void suite_TestGrid(MBNA AGrid_t *grid, size_t x_step, size_t y_step)
 	}
 }
 
-
-extern void suite_Memory()
+extern void suite_MemoryByte(uint8_t subject)
 {
-	extram_initAll();
+	static int init = 0;
+	if(!init) { extram_initAll(); init = 1; }
+	const uint32_t addr = 20;
+	uint8_t testByte = subject, read[4];
+	DEBUG_PRINT("Byte test subject: 0x%X, 0b%b, \'%c\'\n", testByte, testByte, testByte);
+
+	extram_writeSPI(addr, testByte);
+	// extram_enterQuadMode();
+	// extram_writeQPI(addr+1, testByte);
+	// read[2] = extram_readQPI(addr);
+	// read[3] = extram_readQPI(addr+1);
+	// DEBUG_PRINT("Do we exit quad mode?\n");
+	// extram_exitQuadMode();
+	// DEBUG_PRINT("Sure do! Can we read?\n");
+	read[0] = extram_readSPI(addr);
+	// DEBUG_PRINT("Maybe...\n");
+	read[1] = extram_readSPI(addr+1);
+	// DEBUG_PRINT("Hell yeah!\n");
+
+	DEBUG_PRINT(" SENT | READ | VALUE (0x%X) \n", testByte);
+	DEBUG_PRINT("  SPI |  SPI |  0x%X\n", read[0]);
+	DEBUG_PRINT("  SPI |  QPI |  0x%X\n", read[2]);
+	DEBUG_PRINT("  QPI |  SPI |  0x%X\n", read[1]);
+	DEBUG_PRINT("  QPI |  QPI |  0x%X\n", read[3]);
+}
+extern void suite_MemoryBuffer()
+{
 	DEBUG_PRINT("Finished init for memory, starting SPI test...\n");
 	static unsigned char str[] =  "sphinx of black quartz judge my vow SPHINX OF BLACK QUARTZ JUDGE MY VOW 012345789 !\" #$%&/()=?'@§{[]}+*-_.:,;~^<> \017sphinx of black quartz judge my vow SPHINX OF BLACK QUARTZ JUDGE MY VOW 012345789 !\" #$%&/()=?'@§{[]}+*-_.:,;~^<>\016\0";
 

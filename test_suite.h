@@ -12,6 +12,8 @@
 #include "extram.h"
 
 extern void suite_TestGrid(MBNA AGrid_t *grid, size_t x_step, size_t y_step);
-extern void suite_Memory();
+extern void suite_MemoryByte(uint8_t subject);
+extern void suite_MemoryBuffer();
+extern void suite_MemoryFull();
 
 #endif //__LUOS_TEST_SUITE__

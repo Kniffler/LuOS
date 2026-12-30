@@ -53,7 +53,7 @@ int main()
 
 	int rate = lcd_Init();
 	// uint16_t *lcd_buffer = lcd_BufferCreate();
-	DEBUG_PRINT("Inited SPI at %dMhz, while requested at %dMhz\n", rate/(1000*1000), LCD_SPI_FREQ/(1000*1000));
+	// DEBUG_PRINT("Inited SPI at %dMhz, while requested at %dMhz\n", rate/(1000*1000), LCD_SPI_FREQ/(1000*1000));
 
 
 	font_t meFont = (unsigned char*)Bahnschrift_8x10_font_data;
@@ -72,7 +72,7 @@ int main()
 
 	DEBUG_PRINT("Allowing for %d horizontal glyphs and %d vertical ones\n", grid.glyph_count_horizontal, grid.glyph_count_vertical);
 	// suite_ui_index(lcd_buffer, &grid, 1, 1);
-	suite_Memory();
+	// suite_MemoryByte();
 	suite_TestGrid(&grid, 1, 1);
 	for(;;) { tight_loop_contents(); }
 }
